@@ -119,10 +119,12 @@ function telaAgenda() {
     if (urg >= 2) out += '<div class="aviso urg">' + urg + ' urgentes no mesmo dia. Escale duas equipes ou negocie check-out antecipado e check-in mais tarde.</div>';
     out += '<ol class="lista">' + l.map(linha).join('') + '</ol>';
     if (pend.length) out += '<a class="btn" href="' + esc(zapDia(d, pend)) + '" target="_blank" rel="noopener">Enviar escala do dia pelo WhatsApp</a>';
+    const px = L.filter(k => !k.feita && k.dia > d).sort((a, b) => a.dia < b.dia ? -1 : 1)[0];
+    if (px) out += '<button class="btn pri" data-act="dia" data-d="' + px.dia + '">Ir para a próxima limpeza · ' + esc(medio(px.dia)) + '</button>';
   } else {
     const prox = L.filter(k => !k.feita && k.dia > d).sort((a, b) => a.dia < b.dia ? -1 : 1)[0];
     out += '<div class="vazio">' + (est.carregando ? 'Carregando limpezas…' : !R.length ? 'Nenhuma reserva cadastrada ainda.' + (admin ? ' Importe a planilha em Mais.' : '') : 'Nenhuma limpeza neste dia.' + (prox ? ' A próxima é em ' + medio(prox.dia) + '.' : '')) + '</div>';
-    if (prox) out += '<button class="btn" data-act="dia" data-d="' + prox.dia + '">Ir para a próxima limpeza</button>';
+    if (prox) out += '<button class="btn pri" data-act="dia" data-d="' + prox.dia + '">Ir para a próxima limpeza · ' + esc(medio(prox.dia)) + '</button>';
   }
   return out;
 }
