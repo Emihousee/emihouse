@@ -39,6 +39,36 @@ function derivar() {
     const dias = nx ? dif(r.co, nx) : null;
     return { r, id: r.id, nx, dias, p: dias === 0 ? 1 : dias === 1 ? 2 : 3, dia: r.plan || r.co, feita: !!r.feita || !!(nx && nx < hoje()) };
   });
+  rota_();
+}
+// Rota: no máximo N limpezas por dia. Urgentes e dias escolhidos à mão ficam fixos;
+// as outras vão para o primeiro dia com vaga, sem passar do prazo (véspera da próxima entrada).
+const pref = (k, d) => { try { const v = localStorage.getItem('limpezas-' + k); return v == null ? d : v; } catch (e) { return d; } };
+const salvaPref = (k, v) => { try { localStorage.setItem('limpezas-' + k, v); } catch (e) {} };
+function rota_() {
+  const max = +pref('rota', '1'); const h = hoje();
+  L.forEach(x => { x.movida = false; });
+  if (!max) return;
+  const carga = {}; const soma = d => { carga[d] = (carga[d] || 0) + 1; };
+  const livres = [];
+  L.forEach(x => {
+    if (x.feita) return;
+    if (x.r.plan || x.p === 1 || x.r.co < h) { soma(x.dia); return; }
+    x.lo = x.r.co;
+    x.hi = x.p === 2 ? x.nx : x.nx ? mais(x.nx, -1) : mais(x.r.co, 7);
+    if (x.hi < x.lo) x.hi = x.lo;
+    livres.push(x);
+  });
+  if (!livres.length) return;
+  livres.sort((a, b) => a.lo < b.lo ? -1 : a.lo > b.lo ? 1 : 0);
+  let d = livres[0].lo; const fim = livres.reduce((m, x) => x.hi > m ? x.hi : m, d);
+  const pend = []; let i = 0;
+  while (d <= fim) {
+    while (i < livres.length && livres[i].lo <= d) pend.push(livres[i++]);
+    pend.sort((a, b) => a.hi < b.hi ? -1 : a.hi > b.hi ? 1 : a.p - b.p);
+    while (pend.length && (pend[0].hi <= d || (carga[d] || 0) < max)) { const x = pend.shift(); x.dia = d; x.movida = d !== x.r.co; soma(d); }
+    d = mais(d, 1);
+  }
 }
 const lim = id => L.find(x => x.id === id);
 function quando(x) {
@@ -52,7 +82,7 @@ const doDia = d => L.filter(x => x.dia === d).sort(ordem);
 function linha(x) {
   const r = x.r;
   const sub = x.p === 1 ? 'Próxima entrada no mesmo dia da saída (' + curto(x.nx) + ')' : x.p === 2 ? 'Próxima entrada no dia seguinte à saída (' + curto(x.nx) + ')' : x.nx ? 'Próxima entrada em ' + curto(x.nx) : 'Sem próxima reserva';
-  return '<li><button class="item ' + (x.feita ? 'feita' : 'p' + x.p) + '" data-act="ver" data-id="' + esc(x.id) + '"><span class="corpo"><strong>' + esc(nomeImv(r.imovel)) + '</strong><span>Saiu: ' + esc(r.hospede || 'hóspede') + (r.n ? ' · ' + r.n + ' pessoas' : '') + '</span><span>' + sub + (r.resp ? ' · ' + esc(r.resp) : '') + '</span></span><span class="chip">' + (x.feita ? 'Feita' : PRIO[x.p]) + '</span></button></li>';
+  return '<li><button class="item ' + (x.feita ? 'feita' : 'p' + x.p) + '" data-act="ver" data-id="' + esc(x.id) + '"><span class="corpo"><strong>' + esc(nomeImv(r.imovel)) + '</strong><span>Saiu: ' + esc(r.hospede || 'hóspede') + (r.n ? ' · ' + r.n + ' pessoas' : '') + '</span><span>' + sub + (r.resp ? ' · ' + esc(r.resp) : '') + '</span>' + (x.movida && !x.feita ? '<span class="rota">↪ Remanejada pela rota · saída em ' + curto(r.co) + '</span>' : '') + '</span><span class="chip">' + (x.feita ? 'Feita' : PRIO[x.p]) + '</span></button></li>';
 }
 
 /* ---------- telas ---------- */
@@ -129,6 +159,24 @@ function telaImoveis() {
     return '<li><button class="item neutro" data-act="ver-imv" data-id="' + esc(i.id) + '"><span class="corpo"><strong>' + esc(i.nome) + '</strong><span>' + (fora ? 'Limpeza não é nossa' : pd.length ? pd.length + (pd.length === 1 ? ' limpeza pendente' : ' limpezas pendentes') + ' · próxima ' + curto(pd[0].dia) : 'Sem limpezas pendentes') + '</span></span><span class="valor">' + (fora ? '' : brl(i.longa) + (+i.curta !== +i.longa ? '<small>' + brl(i.curta) + ' até 2 noites</small>' : '')) + '</span></button></li>';
   }).join('') + '</ul>';
 }
+let audio = null;
+function som(tipo) {
+  if (pref('som', '1') !== '1') return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+    const notas = tipo === 'nova' ? [660, 880, 1175] : tipo === 'teste' ? [880, 1175] : [880, 660];
+    notas.forEach((f, i) => {
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.14;
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+      o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.35);
+    });
+    if (navigator.vibrate) navigator.vibrate(tipo === 'nova' ? [80, 60, 80] : 60);
+  } catch (e) {}
+}
+// o navegador só libera som depois do primeiro toque na tela
+document.addEventListener('pointerdown', () => { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch (e) {} }, { once: true });
 function telaMais() {
   let out = avisos();
   if (admin) {
@@ -141,6 +189,9 @@ function telaMais() {
       (EQ.length ? EQ.map(e => '<div class="pessoa"><span><strong>' + esc(e.nome || e.id) + '</strong>' + (e.nome ? '<br>' + esc(e.id) : '') + '</span><button data-act="pedir-tirar" data-id="' + esc(e.id) + '">Remover</button></div>').join('') : '<p>Ninguém além de você.</p>') +
       '<form data-form="equipe"><div class="duo"><div class="campo"><label for="eq-nome">Nome</label><input id="eq-nome" name="nome" required></div><div class="campo"><label for="eq-email">E-mail</label><input id="eq-email" name="email" type="email" required></div></div><button class="btn" type="submit">Adicionar à equipe</button></form></div>';
   }
+  const rmax = pref('rota', '1');
+  out += '<div class="bloco"><h3>Rota de limpezas</h3><p>Quando um dia tem mais limpezas do que o limite, as que podem esperar passam para o próximo dia com vaga, sempre antes da próxima entrada. Urgentes e dias que você escolheu à mão não mudam.</p><div class="campo"><label for="rota-max">Limpezas por dia</label><select id="rota-max"><option value="1"' + (rmax === '1' ? ' selected' : '') + '>1 por dia (só eu limpo)</option><option value="2"' + (rmax === '2' ? ' selected' : '') + '>2 por dia</option><option value="3"' + (rmax === '3' ? ' selected' : '') + '>3 por dia</option><option value="0"' + (rmax === '0' ? ' selected' : '') + '>Sem limite (dia da saída)</option></select></div></div>';
+  out += '<div class="bloco"><h3>Som de aviso</h3><p>Toca um som quando uma limpeza nova entra ou uma existente muda, com o app aberto.</p><label class="marca"><input type="checkbox" id="som-on"' + (pref('som', '1') === '1' ? ' checked' : '') + '>Som ligado</label><button class="btn" data-act="testar-som">Testar som</button></div>';
   out += '<div class="bloco"><h3>Instalar no celular</h3><p>No Android (Chrome): menu de três pontos, Adicionar à tela inicial. No iPhone (Safari): botão Compartilhar, Adicionar à Tela de Início.</p>' + (instalar ? '<button class="btn pri" data-act="instalar">Instalar agora</button>' : '') + '</div>';
   out += '<div class="bloco"><h3>Conta</h3><p>' + esc(user ? user.email : '') + (admin ? ' · administrador' : '') + '</p><button class="btn" data-act="sair">Sair</button></div>';
   return out;
@@ -186,7 +237,7 @@ function toast(msg) {
 
 function ver(id) {
   const x = lim(id); if (!x) return; const r = x.r;
-  abrir(nomeImv(r.imovel), '<dl class="dados"><dt>Prioridade</dt><dd><span class="chip ' + (x.feita ? 'feita' : 'p' + x.p) + '">' + (x.feita ? 'Feita' : PRIO[x.p]) + '</span></dd><dt>Quando limpar</dt><dd>' + esc(quando(x)) + '</dd><dt>Saída</dt><dd>' + esc(longo(r.co)) + '</dd><dt>Saiu</dt><dd>' + esc(r.hospede || '') + (r.n ? ' (' + r.n + ' pessoas)' : '') + '</dd><dt>Próxima entrada</dt><dd>' + (x.nx ? esc(longo(x.nx)) + (x.dias ? ' (' + x.dias + (x.dias === 1 ? ' dia livre)' : ' dias livres)') : ' (mesmo dia)') : 'Sem reserva') + '</dd><dt>Taxa</dt><dd>' + brl(r.taxa) + ' · ' + esc(r.plat || '') + '</dd></dl>' +
+  abrir(nomeImv(r.imovel), '<dl class="dados"><dt>Prioridade</dt><dd><span class="chip ' + (x.feita ? 'feita' : 'p' + x.p) + '">' + (x.feita ? 'Feita' : PRIO[x.p]) + '</span></dd><dt>Quando limpar</dt><dd>' + esc(quando(x)) + (x.movida && !x.feita ? '<br><strong>Sugestão da rota: ' + esc(longo(x.dia)) + '</strong>' : '') + '</dd><dt>Saída</dt><dd>' + esc(longo(r.co)) + '</dd><dt>Saiu</dt><dd>' + esc(r.hospede || '') + (r.n ? ' (' + r.n + ' pessoas)' : '') + '</dd><dt>Próxima entrada</dt><dd>' + (x.nx ? esc(longo(x.nx)) + (x.dias ? ' (' + x.dias + (x.dias === 1 ? ' dia livre)' : ' dias livres)') : ' (mesmo dia)') : 'Sem reserva') + '</dd><dt>Taxa</dt><dd>' + brl(r.taxa) + ' · ' + esc(r.plat || '') + '</dd></dl>' +
     '<button class="btn ' + (x.feita ? '' : 'ok') + '" data-act="feita" data-id="' + esc(x.id) + '">' + (x.feita ? 'Desfazer: marcar como pendente' : 'Marcar limpeza como feita') + '</button>' +
     '<form data-form="plano" data-id="' + esc(x.id) + '">' +
     '<div class="duo"><div class="campo"><label for="pl-data">Limpar no dia</label><input id="pl-data" name="plan" type="date" min="' + r.co + '"' + (x.nx ? ' max="' + x.nx + '"' : '') + ' value="' + x.dia + '"></div><div class="campo"><label for="pl-resp">Responsável</label><input id="pl-resp" name="resp" value="' + esc(r.resp || '') + '" placeholder="Quem limpa"></div></div>' +
@@ -348,6 +399,7 @@ document.addEventListener('click', e => {
   const act = b.dataset.act, id = b.dataset.id;
   let x;
   if (act === 'fechar') fechar();
+  else if (act === 'testar-som') som('teste');
   else if (act === 'dia') { ui.dia = b.dataset.d; render(); }
   else if (act === 'ir-proximas') location.hash = 'proximas';
   else if (act === 'ver') ver(id);
@@ -373,6 +425,8 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'f-imv') { ui.filtro = t.value; render(); }
   else if (t.id === 'f-feitas') { ui.feitas = t.checked; render(); }
+  else if (t.id === 'rota-max') { salvaPref('rota', t.value); render(); toast(t.value === '0' ? 'Rota desligada' : 'Rota: ' + t.value + ' por dia'); }
+  else if (t.id === 'som-on') { salvaPref('som', t.checked ? '1' : '0'); if (t.checked) som('teste'); }
   else if (t.id === 'rs-imv' || t.id === 'rs-ci' || t.id === 'rs-co') $('rs-taxa').value = taxaDe($('rs-imv').value, $('rs-ci').value, $('rs-co').value);
   else if (t.id === 'imp-arq' && t.files && t.files[0]) importar(t.files[0]);
 });
@@ -385,7 +439,20 @@ function desligar() { subs.forEach(u => u()); subs = []; R = []; IM = []; EQ = [
 function ligar() {
   est.fase = 'app'; est.carregando = true; est.nota = '';
   const negado = e => { if (e && e.code === 'permission-denied') { desligar(); est.fase = 'negado'; } else { est.nota = 'A conexão com os dados caiu. Feche e abra o app para atualizar.'; } est.carregando = false; render(); };
+  let primeira = true;
   subs.push(onSnapshot(collection(db, 'reservas'), s => {
+    if (!primeira && !s.metadata.hasPendingWrites) {
+      const antes = {}; R.forEach(r => { antes[r.id] = r; });
+      let novo = false, mudou = false;
+      s.docChanges().forEach(c => {
+        const d = c.doc.data();
+        if (c.type === 'added' && +d.taxa > 0) novo = true;
+        else if (c.type === 'removed' && +d.taxa > 0) mudou = true;
+        else if (c.type === 'modified') { const a = antes[c.doc.id] || {}; if (['ci', 'co', 'imovel', 'hospede', 'taxa', 'n'].some(k => a[k] !== d[k])) mudou = true; }
+      });
+      if (novo) som('nova'); else if (mudou) som('mudou');
+    }
+    primeira = false;
     R = s.docs.map(d => ({ ...d.data(), id: d.id }));
     est.carregando = false;
     est.nota = s.metadata.fromCache && !navigator.onLine ? 'Sem internet. Mostrando os dados salvos neste aparelho.' : '';
