@@ -1,4 +1,4 @@
-const CACHE = 'limpezas-v4';
+const CACHE = 'limpezas-v5';
 const SHELL = ['./', 'index.html', 'app.js', 'firebase-config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const LIBS = ['www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'cdnjs.cloudflare.com'];
 
@@ -14,7 +14,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin === location.origin) {
     // App: tenta a rede primeiro (para receber atualizações) e cai no cache sem internet.
-    e.respondWith(fetch(req).then(r => {
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(r => {
       if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
       return r;
     }).catch(() => caches.match(req, {ignoreSearch: true}).then(r => r || caches.match('index.html'))));
