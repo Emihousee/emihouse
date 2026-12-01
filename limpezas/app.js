@@ -23,7 +23,7 @@ const medio = s => DSEM[parse(s).getDay()] + ', ' + curto(s);
 const slug = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 
 let auth = null, db = null, user = null, admin = false;
-let R = [], IM = [], L = [], EQ = [], SYNC = null;
+let R = [], IM = [], L = [], EQ = [], SYNC = null, REM = [];
 let subs = [];
 let instalar = null;
 // fase: config (sem Firebase), inicio (aguardando login), login, app, negado
@@ -271,7 +271,7 @@ function formImv(i) {
     '<div class="duo"><div class="campo"><label for="im-longa">Taxa de limpeza (R$)</label><input id="im-longa" name="longa" type="number" min="0" step="1" required value="' + (+i.longa || 0) + '"></div><div class="campo"><label for="im-curta">Até 2 noites (R$)</label><input id="im-curta" name="curta" type="number" min="0" step="1" required value="' + (+i.curta || 0) + '"></div></div>' +
     '<div class="campo"><small>Vale para as próximas reservas que você cadastrar. As reservas já lançadas mantêm a taxa delas.</small></div>' +
     '<div class="campo"><label for="im-ical">Links de calendário (iCal)</label><textarea id="im-ical" name="ical" rows="3" placeholder="Cole aqui o link de exportar calendário do Airbnb e/ou do Booking.com, um por linha">' + esc(i.ical || '') + '</textarea><small>O robô lê esses links de hora em hora e lança as reservas novas e os cancelamentos sozinho.</small></div>' +
-    '<button class="btn pri" type="submit">Salvar</button></form>');
+    '<button class="btn pri" type="submit">Salvar</button>' + (novo ? '' : '<button class="btn perigo" type="button" data-act="pedir-excluir-imv" data-id="' + esc(i.id) + '">Excluir imóvel</button>') + '</form>');
 }
 
 /* ---------- gravação ---------- */
@@ -306,7 +306,7 @@ function enviar(f) {
     const antigo = id ? imv(id) : null;
     const novo = limpaImv({ id: id || ('imv-' + Date.now().toString(36)), nome: d.nome, longa: d.longa, curta: d.curta, planilha: antigo ? antigo.planilha : '', ical: d.ical || '' });
     if (id) lista = lista.map(i => i.id === id ? novo : i); else lista.push(novo);
-    gravar(setDoc(doc(db, 'config', 'imoveis'), { lista }), 'Imóvel salvo');
+    gravar(setDoc(doc(db, 'config', 'imoveis'), { lista }, { merge: true }), 'Imóvel salvo');
     fechar();
   } else if (tipo === 'equipe') {
     gravar(setDoc(doc(db, 'equipe', d.email.toLowerCase()), { nome: d.nome }), 'Pessoa adicionada');
@@ -355,6 +355,7 @@ async function importar(arquivo) {
     const lista = IM.map(limpaImv);
     const porPlanilha = nome => lista.find(i => i.planilha === nome);
     const garante = (nome, longa, curta) => {
+      if (REM.includes(nome)) return null;
       let i = porPlanilha(nome);
       if (!i) { i = { id: slug(nome) || ('imv-' + lista.length), nome: nomeCurto(nome), longa: 0, curta: 0, planilha: nome }; while (lista.some(o => o.id === i.id)) i.id += '-2'; lista.push(i); }
       if (longa != null) i.longa = +longa || 0;
@@ -377,6 +378,7 @@ async function importar(arquivo) {
       if (!ci || !co || co < corte) return;
       if (c.st >= 0 && semAcento(r[c.st]).startsWith('cancel')) return;
       const i = garante(String(r[c.imv]).trim());
+      if (!i) return;
       const hosp = c.hosp >= 0 && r[c.hosp] ? String(r[c.hosp]).trim() : '';
       const cod = c.cod >= 0 && r[c.cod] ? slug(r[c.cod]) : '';
       const taxa = c.taxa >= 0 && typeof r[c.taxa] === 'number' ? r[c.taxa] : taxaDe(i.id, ci, co);
@@ -385,7 +387,7 @@ async function importar(arquivo) {
       docs.push({ id: rid, data: { imovel: i.id, plat: c.plat >= 0 && r[c.plat] ? String(r[c.plat]).trim() : '', hospede: hosp, n: c.n >= 0 ? +r[c.n] || 0 : 0, ci, co, taxa: +taxa || 0 } });
     });
     passo('Gravando ' + docs.length + ' reservas…');
-    await setDoc(doc(db, 'config', 'imoveis'), { lista });
+    await setDoc(doc(db, 'config', 'imoveis'), { lista }, { merge: true });
     for (let k = 0; k < docs.length; k += 400) {
       const lote = writeBatch(db);
       docs.slice(k, k + 400).forEach(d => lote.set(doc(db, 'reservas', d.id), d.data, { merge: true }));
@@ -415,6 +417,20 @@ document.addEventListener('click', e => {
   else if (act === 'feita') { x = lim(id); if (!x) return; gravar(updateDoc(doc(db, 'reservas', id), { feita: !x.feita }), x.feita ? 'Marcada como pendente' : 'Limpeza feita'); fechar(); }
   else if (act === 'pedir-excluir') { x = lim(id); if (!x) return; abrir('Excluir reserva?', '<p style="margin:0">A reserva de ' + esc(x.r.hospede || 'hóspede') + ' em ' + esc(nomeImv(x.r.imovel)) + ' e a limpeza de ' + curto(x.r.co) + ' saem da agenda. Não dá para desfazer.</p><div class="acoes"><button class="btn" data-act="fechar">Cancelar</button><button class="btn perigo" data-act="excluir" data-id="' + esc(id) + '">Excluir</button></div>'); }
   else if (act === 'excluir') { gravar(deleteDoc(doc(db, 'reservas', id)), 'Reserva excluída'); fechar(); }
+  else if (act === 'pedir-excluir-imv') {
+    const im = imv(id); if (!im) return;
+    const res = R.filter(r => r.imovel === id).length, pend = L.filter(k => k.r.imovel === id && !k.feita).length;
+    abrir('Excluir imóvel?', '<p style="margin:0"><strong>' + esc(im.nome) + '</strong> sai do app' + (res ? ' junto com ' + res + (res === 1 ? ' reserva' : ' reservas') : '') + '. A importação da planilha não traz ele de volta. Não dá para desfazer.</p>' + (pend ? '<div class="alerta">Atenção: ' + pend + (pend === 1 ? ' limpeza pendente' : ' limpezas pendentes') + ' deste imóvel também saem da agenda.</div>' : '') + '<div class="acoes"><button class="btn" data-act="fechar">Cancelar</button><button class="btn perigo" data-act="excluir-imv" data-id="' + esc(id) + '">Excluir imóvel</button></div>');
+  }
+  else if (act === 'excluir-imv') {
+    const im = imv(id); if (!im) return;
+    const lista = IM.filter(i => i.id !== id).map(limpaImv);
+    const removidos = REM.concat(im.planilha ? [im.planilha] : []);
+    const lote = writeBatch(db);
+    lote.set(doc(db, 'config', 'imoveis'), { lista, removidos }, { merge: true });
+    R.filter(r => r.imovel === id).slice(0, 450).forEach(r => lote.delete(doc(db, 'reservas', r.id)));
+    gravar(lote.commit(), 'Imóvel excluído'); fechar();
+  }
   else if (act === 'pedir-tirar') abrir('Remover da equipe?', '<p style="margin:0">' + esc(id) + ' deixa de ver a agenda.</p><div class="acoes"><button class="btn" data-act="fechar">Cancelar</button><button class="btn perigo" data-act="tirar" data-id="' + esc(id) + '">Remover</button></div>');
   else if (act === 'tirar') { gravar(deleteDoc(doc(db, 'equipe', id)), 'Pessoa removida'); fechar(); }
   else if (act === 'sair') signOut(auth);
@@ -467,6 +483,7 @@ function ligar() {
   subs.push(onSnapshot(doc(db, 'config', 'imoveis'), s => {
     const o = s.exists() ? s.data() : null;
     IM = o && Array.isArray(o.lista) ? o.lista.slice() : [];
+    REM = o && Array.isArray(o.removidos) ? o.removidos.slice() : [];
     render();
   }, () => {}));
   // Só o administrador consegue ler este documento (ver firestore.rules).
