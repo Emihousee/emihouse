@@ -23,7 +23,7 @@ const medio = s => DSEM[parse(s).getDay()] + ', ' + curto(s);
 const slug = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 
 let auth = null, db = null, user = null, admin = false;
-let R = [], IM = [], L = [], EQ = [];
+let R = [], IM = [], L = [], EQ = [], SYNC = null;
 let subs = [];
 let instalar = null;
 // fase: config (sem Firebase), inicio (aguardando login), login, app, negado
@@ -135,6 +135,8 @@ function telaMais() {
     out += '<div class="bloco"><h3>Importar planilha</h3><p>Escolha o arquivo Reservas_Emihouse.xlsx. Reservas novas entram, as existentes são atualizadas e o que a equipe já marcou é mantido.</p>' +
       '<div class="campo"><label for="imp-arq">Arquivo .xlsx</label><input id="imp-arq" type="file" accept=".xlsx"></div>' +
       (est.importando ? '<p>' + esc(est.importando) + '</p>' : '') + '</div>';
+    const comLink = IM.filter(i => i.ical).length;
+    out += '<div class="bloco"><h3>Atualização automática</h3><p>' + (SYNC && SYNC.quando ? 'Última leitura dos calendários: ' + esc(new Date(SYNC.quando).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) + (SYNC.resumo ? '. ' + esc(SYNC.resumo) : '') : 'O robô ainda não rodou.') + '</p><p>' + comLink + ' de ' + IM.length + ' imóveis com link de calendário. Para colar os links, toque no imóvel na aba Imóveis.</p>' + (SYNC && SYNC.erros ? '<div class="alerta">' + esc(SYNC.erros) + '</div>' : '') + '</div>';
     out += '<div class="bloco"><h3>Equipe</h3><p>Quem está nesta lista vê a agenda e marca limpezas. A pessoa também precisa de um usuário com o mesmo e-mail no Firebase (Authentication &gt; Adicionar usuário).</p>' +
       (EQ.length ? EQ.map(e => '<div class="pessoa"><span><strong>' + esc(e.nome || e.id) + '</strong>' + (e.nome ? '<br>' + esc(e.id) : '') + '</span><button data-act="pedir-tirar" data-id="' + esc(e.id) + '">Remover</button></div>').join('') : '<p>Ninguém além de você.</p>') +
       '<form data-form="equipe"><div class="duo"><div class="campo"><label for="eq-nome">Nome</label><input id="eq-nome" name="nome" required></div><div class="campo"><label for="eq-email">E-mail</label><input id="eq-email" name="email" type="email" required></div></div><button class="btn" type="submit">Adicionar à equipe</button></form></div>';
@@ -212,6 +214,7 @@ function formImv(i) {
     '<div class="campo"><label for="im-nome">Nome</label><input id="im-nome" name="nome" required value="' + esc(i.nome) + '"></div>' +
     '<div class="duo"><div class="campo"><label for="im-longa">Taxa de limpeza (R$)</label><input id="im-longa" name="longa" type="number" min="0" step="1" required value="' + (+i.longa || 0) + '"></div><div class="campo"><label for="im-curta">Até 2 noites (R$)</label><input id="im-curta" name="curta" type="number" min="0" step="1" required value="' + (+i.curta || 0) + '"></div></div>' +
     '<div class="campo"><small>Vale para as próximas reservas que você cadastrar. As reservas já lançadas mantêm a taxa delas.</small></div>' +
+    '<div class="campo"><label for="im-ical">Links de calendário (iCal)</label><textarea id="im-ical" name="ical" rows="3" placeholder="Cole aqui o link de exportar calendário do Airbnb e/ou do Booking.com, um por linha">' + esc(i.ical || '') + '</textarea><small>O robô lê esses links de hora em hora e lança as reservas novas e os cancelamentos sozinho.</small></div>' +
     '<button class="btn pri" type="submit">Salvar</button></form>');
 }
 
@@ -219,7 +222,7 @@ function formImv(i) {
 function gravar(p, msg) {
   p.then(() => { if (msg) toast(msg); }, e => toast(e && e.code === 'permission-denied' ? 'Você não tem permissão para essa alteração.' : 'Não foi possível salvar. Confira a conexão.'));
 }
-const limpaImv = i => ({ id: i.id, nome: i.nome, longa: +i.longa || 0, curta: +i.curta || 0, planilha: i.planilha || '' });
+const limpaImv = i => ({ id: i.id, nome: i.nome, longa: +i.longa || 0, curta: +i.curta || 0, planilha: i.planilha || '', ical: String(i.ical || '').trim() });
 
 function enviar(f) {
   const d = {}, tipo = f.dataset.form, id = f.dataset.id;
@@ -245,7 +248,7 @@ function enviar(f) {
   } else if (tipo === 'imv') {
     let lista = IM.map(limpaImv);
     const antigo = id ? imv(id) : null;
-    const novo = limpaImv({ id: id || ('imv-' + Date.now().toString(36)), nome: d.nome, longa: d.longa, curta: d.curta, planilha: antigo ? antigo.planilha : '' });
+    const novo = limpaImv({ id: id || ('imv-' + Date.now().toString(36)), nome: d.nome, longa: d.longa, curta: d.curta, planilha: antigo ? antigo.planilha : '', ical: d.ical || '' });
     if (id) lista = lista.map(i => i.id === id ? novo : i); else lista.push(novo);
     gravar(setDoc(doc(db, 'config', 'imoveis'), { lista }), 'Imóvel salvo');
     fechar();
@@ -321,7 +324,9 @@ async function importar(arquivo) {
       const hosp = c.hosp >= 0 && r[c.hosp] ? String(r[c.hosp]).trim() : '';
       const cod = c.cod >= 0 && r[c.cod] ? slug(r[c.cod]) : '';
       const taxa = c.taxa >= 0 && typeof r[c.taxa] === 'number' ? r[c.taxa] : taxaDe(i.id, ci, co);
-      docs.push({ id: 'r-' + (cod.length > 3 ? cod : slug(i.id + '-' + ci + '-' + hosp)), data: { imovel: i.id, plat: c.plat >= 0 && r[c.plat] ? String(r[c.plat]).trim() : '', hospede: hosp, n: c.n >= 0 ? +r[c.n] || 0 : 0, ci, co, taxa: +taxa || 0 } });
+      let rid = 'r-' + (cod.length > 3 ? cod : slug(i.id + '-' + ci + '-' + hosp));
+      if (!R.some(o => o.id === rid)) { const ex = R.find(o => o.imovel === i.id && o.ci === ci); if (ex) rid = ex.id; }
+      docs.push({ id: rid, data: { imovel: i.id, plat: c.plat >= 0 && r[c.plat] ? String(r[c.plat]).trim() : '', hospede: hosp, n: c.n >= 0 ? +r[c.n] || 0 : 0, ci, co, taxa: +taxa || 0 } });
     });
     passo('Gravando ' + docs.length + ' reservas…');
     await setDoc(doc(db, 'config', 'imoveis'), { lista });
@@ -386,6 +391,7 @@ function ligar() {
     est.nota = s.metadata.fromCache && !navigator.onLine ? 'Sem internet. Mostrando os dados salvos neste aparelho.' : '';
     render();
   }, negado));
+  subs.push(onSnapshot(doc(db, 'config', 'sync'), s => { SYNC = s.exists() ? s.data() : null; render(); }, () => {}));
   subs.push(onSnapshot(doc(db, 'config', 'imoveis'), s => {
     const o = s.exists() ? s.data() : null;
     IM = o && Array.isArray(o.lista) ? o.lista.slice() : [];
