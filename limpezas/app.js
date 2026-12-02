@@ -5,7 +5,9 @@ import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager
 
 const VIEWS = ['agenda', 'proximas', 'imoveis', 'mais'];
 const DSEM = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
-const PRIO = { 1: 'Urgente', 2: 'Entra amanhã', 3: 'Flexível' };
+const PRIO = { 1: 'Urgente', 2: 'Próx. entra no dia seguinte', 3: 'Flexível' };
+// Rótulo da própria reserva: se o hóspede ainda não chegou, mostra quando ele entra.
+const entra = r => { const h = hoje(); if (!r.ci || r.ci < h) return ''; return r.ci === h ? 'Entra hoje' : r.ci === mais(h, 1) ? 'Entra amanhã' : 'Entra dia ' + curto(r.ci); };
 const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 
 const $ = id => document.getElementById(id);
@@ -85,7 +87,7 @@ const doDia = d => L.filter(x => x.dia === d).sort(ordem);
 function linha(x) {
   const r = x.r;
   const sub = x.p === 1 ? 'Próxima entrada no mesmo dia da saída (' + curto(x.nx) + ')' : x.p === 2 ? 'Próxima entrada no dia seguinte à saída (' + curto(x.nx) + ')' : x.nx ? 'Próxima entrada em ' + curto(x.nx) : 'Sem próxima reserva';
-  return '<li><button class="item ' + (x.feita ? 'feita' : 'p' + x.p) + '" data-act="ver" data-id="' + esc(x.id) + '"><span class="corpo"><strong>' + esc(nomeImv(r.imovel)) + '</strong><span>Saiu: ' + esc(r.hospede || 'hóspede') + (r.n ? ' · ' + r.n + ' pessoas' : '') + '</span><span>' + sub + (r.resp ? ' · ' + esc(r.resp) : '') + '</span>' + (x.movida && !x.feita ? '<span class="rota">↪ Remanejada pela rota · saída em ' + curto(r.co) + '</span>' : '') + '</span><span class="chip">' + (x.feita ? 'Feita' : PRIO[x.p]) + '</span></button></li>';
+  return '<li><button class="item ' + (x.feita ? 'feita' : 'p' + x.p) + '" data-act="ver" data-id="' + esc(x.id) + '"><span class="corpo"><strong>' + esc(nomeImv(r.imovel)) + '</strong><span>Saiu: ' + esc(r.hospede || 'hóspede') + (r.n ? ' · ' + r.n + ' pessoas' : '') + '</span><span>' + sub + (r.resp ? ' · ' + esc(r.resp) : '') + '</span>' + (x.movida && !x.feita ? '<span class="rota">↪ Remanejada pela rota · saída em ' + curto(r.co) + '</span>' : '') + '</span><span class="chip">' + (x.feita ? 'Feita' : entra(r) || PRIO[x.p]) + '</span></button></li>';
 }
 
 /* ---------- telas ---------- */
@@ -266,7 +268,7 @@ function toast(msg) {
 
 function ver(id) {
   const x = lim(id); if (!x) return; const r = x.r;
-  abrir(nomeImv(r.imovel), '<dl class="dados"><dt>Prioridade</dt><dd><span class="chip ' + (x.feita ? 'feita' : 'p' + x.p) + '">' + (x.feita ? 'Feita' : PRIO[x.p]) + '</span></dd><dt>Quando limpar</dt><dd>' + esc(quando(x)) + (x.movida && !x.feita ? '<br><strong>Sugestão da rota: ' + esc(longo(x.dia)) + '</strong>' : '') + '</dd><dt>Saída</dt><dd>' + esc(longo(r.co)) + '</dd><dt>Saiu</dt><dd>' + esc(r.hospede || '') + (r.n ? ' (' + r.n + ' pessoas)' : '') + '</dd><dt>Próxima entrada</dt><dd>' + (x.nx ? esc(longo(x.nx)) + (x.dias ? ' (' + x.dias + (x.dias === 1 ? ' dia livre)' : ' dias livres)') : ' (mesmo dia)') : 'Sem reserva') + '</dd><dt>Taxa</dt><dd>' + brl(r.taxa) + ' · ' + esc(r.plat || '') + '</dd></dl>' +
+  abrir(nomeImv(r.imovel), '<dl class="dados"><dt>Prioridade</dt><dd><span class="chip ' + (x.feita ? 'feita' : 'p' + x.p) + '">' + (x.feita ? 'Feita' : PRIO[x.p]) + '</span></dd><dt>Quando limpar</dt><dd>' + esc(quando(x)) + (x.movida && !x.feita ? '<br><strong>Sugestão da rota: ' + esc(longo(x.dia)) + '</strong>' : '') + '</dd><dt>Entrada deste hóspede</dt><dd>' + esc(longo(r.ci)) + (entra(r) ? ' · <strong>' + entra(r) + '</strong>' : '') + '</dd><dt>Saída</dt><dd>' + esc(longo(r.co)) + '</dd><dt>Saiu</dt><dd>' + esc(r.hospede || '') + (r.n ? ' (' + r.n + ' pessoas)' : '') + '</dd><dt>Próxima entrada</dt><dd>' + (x.nx ? esc(longo(x.nx)) + (x.dias ? ' (' + x.dias + (x.dias === 1 ? ' dia livre)' : ' dias livres)') : ' (mesmo dia)') : 'Sem reserva') + '</dd><dt>Taxa</dt><dd>' + brl(r.taxa) + ' · ' + esc(r.plat || '') + '</dd></dl>' +
     '<button class="btn ' + (x.feita ? '' : 'ok') + '" data-act="feita" data-id="' + esc(x.id) + '">' + (x.feita ? 'Desfazer: marcar como pendente' : 'Marcar limpeza como feita') + '</button>' +
     '<form data-form="plano" data-id="' + esc(x.id) + '">' +
     '<div class="duo"><div class="campo"><label for="pl-data">Limpar no dia</label><input id="pl-data" name="plan" type="date" min="' + r.co + '"' + (x.nx ? ' max="' + x.nx + '"' : '') + ' value="' + x.dia + '"></div><div class="campo"><label for="pl-resp">Responsável</label><input id="pl-resp" name="resp" value="' + esc(r.resp || '') + '" placeholder="Quem limpa"></div></div>' +
