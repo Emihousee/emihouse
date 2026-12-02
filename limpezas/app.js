@@ -87,7 +87,7 @@ const doDia = d => L.filter(x => x.dia === d).sort(ordem);
 function linha(x) {
   const r = x.r;
   const sub = x.p === 1 ? 'Próxima entrada no mesmo dia da saída (' + curto(x.nx) + ')' : x.p === 2 ? 'Próxima entrada no dia seguinte à saída (' + curto(x.nx) + ')' : x.nx ? 'Próxima entrada em ' + curto(x.nx) : 'Sem próxima reserva';
-  return '<li><button class="item ' + (x.feita ? 'feita' : 'p' + x.p) + '" data-act="ver" data-id="' + esc(x.id) + '"><span class="corpo"><strong>' + esc(nomeImv(r.imovel)) + '</strong><span>Saiu: ' + esc(r.hospede || 'hóspede') + (r.n ? ' · ' + r.n + ' pessoas' : '') + '</span><span>' + sub + (r.resp ? ' · ' + esc(r.resp) : '') + '</span>' + (x.movida && !x.feita ? '<span class="rota">↪ Remanejada pela rota · saída em ' + curto(r.co) + '</span>' : '') + '</span><span class="chip">' + (x.feita ? 'Feita' : entra(r) || PRIO[x.p]) + '</span></button></li>';
+  return '<li><button class="item ' + (x.feita ? 'feita' : 'p' + x.p) + '" data-act="ver" data-id="' + esc(x.id) + '"><span class="corpo"><strong>' + esc(nomeImv(r.imovel)) + '</strong><span>Saiu: ' + esc(r.hospede || 'hóspede') + (r.n ? ' · ' + r.n + ' pessoas' : '') + '</span><span>' + sub + (r.resp ? ' · ' + esc(r.resp) : '') + '</span>' + (x.movida && !x.feita ? '<span class="rota">↪ Remanejada pela rota · saída em ' + curto(r.co) + '</span>' : '') + '</span><span class="chips"><span class="chip">' + (x.feita ? 'Feita' : PRIO[x.p]) + '</span>' + (!x.feita && entra(r) ? '<span class="chip ent">' + entra(r) + '</span>' : '') + '</span></button></li>';
 }
 
 /* ---------- telas ---------- */
