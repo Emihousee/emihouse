@@ -89,7 +89,28 @@ function linha(x) {
 }
 
 /* ---------- telas ---------- */
-const avisos = () => est.nota ? '<div class="aviso">' + esc(est.nota) + '</div>' : '';
+// Novidades: reservas que entraram, mudaram de data ou saíram desde o último "OK, vi" neste aparelho.
+let VIS = (() => { try { return JSON.parse(localStorage.getItem('limpezas-vistos')); } catch (e) { return null; } })();
+const assina = r => ({ im: r.imovel, ci: r.ci, co: r.co, h: r.hospede || '' });
+function salvaVis() { try { localStorage.setItem('limpezas-vistos', JSON.stringify(VIS)); } catch (e) {} }
+function marcaVistos() { VIS = {}; R.forEach(r => { VIS[r.id] = assina(r); }); salvaVis(); }
+function novidades() {
+  if (!VIS) return [];
+  const h = hoje(), out = [];
+  R.forEach(r => {
+    if (!r.co || r.co < h) return;
+    const v = VIS[r.id];
+    if (!v) out.push({ t: 'Nova', r });
+    else if (v.ci !== r.ci || v.co !== r.co || v.im !== r.imovel) out.push({ t: 'Alterada', r, v });
+  });
+  Object.keys(VIS).forEach(id => { const v = VIS[id]; if (v.co >= h && !R.some(r => r.id === id)) out.push({ t: 'Cancelada', r: { imovel: v.im, ci: v.ci, co: v.co, hospede: v.h } }); });
+  return out.sort((a, b) => a.r.ci < b.r.ci ? -1 : 1);
+}
+function balao() {
+  const n = novidades(); if (!n.length) return '';
+  return '<div class="novas" role="status"><div class="cab"><h3>🔔 ' + n.length + (n.length === 1 ? ' novidade' : ' novidades') + ' nas reservas</h3><button class="link" data-act="vi-novas">OK, vi</button></div><ul>' + n.map(x => '<li><button data-act="ir-dia" data-d="' + x.r.ci + '"><b class="t-' + x.t + '">' + x.t + '</b> · ' + esc(nomeImv(x.r.imovel)) + (x.r.hospede ? ' · ' + esc(x.r.hospede) : '') + '<br>🔑 Check-in ' + esc(medio(x.r.ci)) + ' · saída ' + esc(medio(x.r.co)) + (x.v ? ' <small>(antes ' + curto(x.v.ci) + ' a ' + curto(x.v.co) + ')</small>' : '') + '</button></li>').join('') + '</ul></div>';
+}
+const avisos = () => balao() + (est.nota ? '<div class="aviso">' + esc(est.nota) + '</div>' : '');
 
 function telaConfig() {
   return '<div class="entrada"><h2>Falta ligar o banco de dados</h2><p>O arquivo firebase-config.js ainda está com os valores de exemplo. Cole nele a configuração do projeto Firebase e publique de novo.</p></div>';
@@ -108,10 +129,12 @@ function telaAgenda() {
   const d = ui.dia, h = hoje(), ini = mais(d, -((parse(d).getDay() + 6) % 7));
   let dias = '';
   for (let i = 0; i < 7; i++) {
-    const x = mais(ini, i), pd = doDia(x).filter(k => !k.feita), u = pd.some(k => k.p === 1);
-    dias += '<button class="dia' + (x === d ? ' sel' : '') + (x === h ? ' hoje' : '') + (u ? ' urg' : pd.length ? ' tem' : '') + '" data-act="dia" data-d="' + x + '" aria-label="' + esc(longo(x)) + (pd.length ? ', ' + pd.length + ' limpezas pendentes' : '') + '"' + (x === d ? ' aria-current="date"' : '') + '><span>' + DSEM[parse(x).getDay()] + '</span><b>' + parse(x).getDate() + '</b><i></i></button>';
+    const x = mais(ini, i), pd = doDia(x).filter(k => !k.feita), u = pd.some(k => k.p === 1), ent = R.some(r => r.ci === x);
+    dias += '<button class="dia' + (x === d ? ' sel' : '') + (x === h ? ' hoje' : '') + (u ? ' urg' : pd.length ? ' tem' : '') + '" data-act="dia" data-d="' + x + '" aria-label="' + esc(longo(x)) + (pd.length ? ', ' + pd.length + ' limpezas pendentes' : '') + '"' + (x === d ? ' aria-current="date"' : '') + '><span>' + DSEM[parse(x).getDay()] + '</span><b>' + parse(x).getDate() + '</b><i></i>' + (ent ? '<small class="k" aria-label="tem check-in">🔑</small>' : '<small class="k"></small>') + '</button>';
   }
   const l = doDia(d), pend = l.filter(k => !k.feita), urg = pend.filter(k => k.p === 1).length;
+  const chegam = R.filter(r => r.ci === d).sort((a, b) => nomeImv(a.imovel).localeCompare(nomeImv(b.imovel), 'pt-BR'));
+  const chaves = chegam.length ? '<h3 class="grupo">🔑 Check-ins do dia · entregar chaves</h3><ul class="lista">' + chegam.map(r => '<li><div class="item neutro"><span class="corpo"><strong>' + esc(nomeImv(r.imovel)) + '</strong><span>Entra: ' + esc(r.hospede || 'hóspede') + (r.n ? ' · ' + r.n + ' pessoas' : '') + (r.plat ? ' · ' + esc(r.plat) : '') + '</span><span>Saída em ' + esc(medio(r.co)) + '</span></span></div></li>').join('') + '</ul>' : '';
   const atras = L.filter(k => !k.feita && k.dia < h).length;
   let out = avisos();
   if (atras) out += '<div class="aviso urg">' + atras + (atras === 1 ? ' limpeza pendente' : ' limpezas pendentes') + ' de dias anteriores. <button data-act="ir-proximas">Ver lista</button></div>';
@@ -120,13 +143,14 @@ function telaAgenda() {
   if (l.length) {
     out += '<p class="resumo"><span><b>' + l.length + '</b> ' + (l.length === 1 ? 'limpeza' : 'limpezas') + '</span><span><b>' + pend.length + '</b> pendentes</span><span><b>' + brl(l.reduce((t, k) => t + (+k.r.taxa || 0), 0)) + '</b> em taxas</span></p>';
     if (urg >= 2) out += '<div class="aviso urg">' + urg + ' urgentes no mesmo dia. Escale duas equipes ou negocie check-out antecipado e check-in mais tarde.</div>';
-    out += '<ol class="lista">' + l.map(linha).join('') + '</ol>';
+    out += '<ol class="lista">' + l.map(linha).join('') + '</ol>' + chaves;
     if (pend.length) out += '<a class="btn" href="' + esc(zapDia(d, pend)) + '" target="_blank" rel="noopener">Enviar escala do dia pelo WhatsApp</a>';
     const px = L.filter(k => !k.feita && k.dia > d).sort((a, b) => a.dia < b.dia ? -1 : 1)[0];
     if (px) out += '<button class="btn pri" data-act="dia" data-d="' + px.dia + '">Ir para a próxima limpeza · ' + esc(medio(px.dia)) + '</button>';
   } else {
     const prox = L.filter(k => !k.feita && k.dia > d).sort((a, b) => a.dia < b.dia ? -1 : 1)[0];
     out += '<div class="vazio">' + (est.carregando ? 'Carregando limpezas…' : !R.length ? 'Nenhuma reserva cadastrada ainda.' + (admin ? ' Importe a planilha em Mais.' : '') : 'Nenhuma limpeza neste dia.' + (prox ? ' A próxima é em ' + medio(prox.dia) + '.' : '')) + '</div>';
+    out += chaves;
     if (prox) out += '<button class="btn pri" data-act="dia" data-d="' + prox.dia + '">Ir para a próxima limpeza · ' + esc(medio(prox.dia)) + '</button>';
   }
   return out;
@@ -407,6 +431,8 @@ document.addEventListener('click', e => {
   let x;
   if (act === 'fechar') fechar();
   else if (act === 'testar-som') som('teste');
+  else if (act === 'vi-novas') { marcaVistos(); render(); }
+  else if (act === 'ir-dia') { ui.dia = b.dataset.d; if (location.hash !== '#agenda') location.hash = 'agenda'; else render(); }
   else if (act === 'dia') { ui.dia = b.dataset.d; render(); }
   else if (act === 'ir-proximas') location.hash = 'proximas';
   else if (act === 'ver') ver(id);
@@ -475,6 +501,11 @@ function ligar() {
     }
     primeira = false;
     R = s.docs.map(d => ({ ...d.data(), id: d.id }));
+    if (!VIS && !s.metadata.fromCache) marcaVistos();
+    else if (VIS && s.metadata.hasPendingWrites) {
+      s.docChanges().forEach(c => { if (c.type === 'removed') delete VIS[c.doc.id]; else VIS[c.doc.id] = assina({ ...c.doc.data() }); });
+      salvaVis();
+    }
     est.carregando = false;
     est.nota = s.metadata.fromCache && !navigator.onLine ? 'Sem internet. Mostrando os dados salvos neste aparelho.' : '';
     render();
