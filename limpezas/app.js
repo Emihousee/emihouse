@@ -501,7 +501,7 @@ function ligar() {
     }
     primeira = false;
     R = s.docs.map(d => ({ ...d.data(), id: d.id }));
-    if (!VIS && !s.metadata.fromCache) marcaVistos();
+    if (!VIS && (!s.metadata.fromCache || s.docs.length)) marcaVistos();
     else if (VIS && s.metadata.hasPendingWrites) {
       s.docChanges().forEach(c => { if (c.type === 'removed') delete VIS[c.doc.id]; else VIS[c.doc.id] = assina({ ...c.doc.data() }); });
       salvaVis();
